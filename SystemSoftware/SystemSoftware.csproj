@@ -67,7 +67,6 @@
     <Compile Include="MacroProcessor\MacroParametersParser.cs" />
     <Compile Include="MacroProcessor\MacrosStorage.cs" />
     <Compile Include="MacroProcessor\Processor.cs" />
-    <Compile Include="MacroProcessor\StructMarks.cs" />
     <Compile Include="MacroProcessor\Variable.cs" />
     <Compile Include="MacroProcessor\VariablesStorage.cs" />
     <Compile Include="Program.cs" />

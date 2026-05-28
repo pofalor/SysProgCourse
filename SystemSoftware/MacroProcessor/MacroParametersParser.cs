@@ -25,6 +25,66 @@ namespace SystemSoftware.MacroProcessor
 		/// <param name="operands">Операнды.</param>
 		/// <returns>Список параметров.</returns>
 		public abstract List<MacroParameter> Parse(List<string> operands, string macroName);
+
+		protected static bool HasOperands(List<string> operands)
+		{
+			return operands?.Any() ?? false;
+		}
+
+		protected static string BuildParameterName(string parameterName, string macroName)
+		{
+			return parameterName + "_" + macroName;
+		}
+
+		protected static void EnsureUniqueParameter(List<MacroParameter> parameters, string parameterName, string macroName, string sourceOperand)
+		{
+			if (parameters.Any(e => e.Name == BuildParameterName(parameterName, macroName)))
+			{
+				throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterDublicate, sourceOperand));
+			}
+		}
+
+		protected static void EnsureValidPositionParameter(string parameterName, string sourceOperand)
+		{
+			if (!Helpers.IsLabel(parameterName))
+			{
+				throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterName, sourceOperand));
+			}
+		}
+
+		protected static KeyValuePair<string, string> ParseKeyParameter(string operand)
+		{
+			var vals = operand.Split('=');
+			if (vals.Length != 2)
+			{
+				throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, operand));
+			}
+
+			return new KeyValuePair<string, string>(vals[0], vals[1]);
+		}
+
+		protected static void EnsureValidKeyParameter(string parameterName, string defaultValue, string sourceOperand)
+		{
+			if (!Helpers.IsLabel(parameterName))
+			{
+				throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, sourceOperand));
+			}
+
+			if (!string.IsNullOrEmpty(defaultValue) && Helpers.AllKeywords.Contains(defaultValue))
+			{
+				throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameterDefault, sourceOperand));
+			}
+		}
+
+		protected static MacroParameter CreatePositionParameter(string parameterName, string macroName)
+		{
+			return new MacroParameter(BuildParameterName(parameterName, macroName), MacroParameterTypes.Position);
+		}
+
+		protected static MacroParameter CreateKeyParameter(string parameterName, string macroName, string defaultValue)
+		{
+			return new MacroParameter(BuildParameterName(parameterName, macroName), MacroParameterTypes.Key, defaultValue);
+		}
 	}
 
 	/// <summary>
@@ -45,28 +105,20 @@ namespace SystemSoftware.MacroProcessor
 		/// <returns>Список параметров.</returns>
 		public override List<MacroParameter> Parse(List<string> operands, string macroName)
 		{
-			if (!(operands?.Any() ?? false))
+			if (!HasOperands(operands))
 			{
 				return new List<MacroParameter>();
 			}
 
-			// Проверить корректность имени
+			var parameters = new List<MacroParameter>();
 			foreach (string currentOperand in operands)
 			{
-
-				if (operands.Count(x => x == currentOperand) > 1)
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterDublicate, currentOperand));
-				}
-				if (!Helpers.IsLabel(currentOperand))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterName, currentOperand));
-				}
+				EnsureUniqueParameter(parameters, currentOperand, macroName, currentOperand);
+				EnsureValidPositionParameter(currentOperand, currentOperand);
+				parameters.Add(CreatePositionParameter(currentOperand, macroName));
 			}
 
-			return operands
-				.Select(e => new MacroParameter(e + "_" + macroName, MacroParameterTypes.Position))
-				.ToList();
+			return parameters;
 		}
 	}
 
@@ -88,7 +140,7 @@ namespace SystemSoftware.MacroProcessor
 		/// <returns>Список параметров.</returns>
 		public override List<MacroParameter> Parse(List<string> operands, string macroName)
 		{
-			if (!(operands?.Any() ?? false))
+			if (!HasOperands(operands))
 			{
 				return new List<MacroParameter>();
 			}
@@ -98,40 +150,13 @@ namespace SystemSoftware.MacroProcessor
 			// Проверить корректность имени
 			foreach (string currentOperand in operands)
 			{
+				var parameterParts = ParseKeyParameter(currentOperand);
+				var parameterName = parameterParts.Key;
+				var defaultValue = parameterParts.Value;
 
-				var vals = currentOperand.Split('=');
-				if (vals.Length != 2)
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, currentOperand));
-				}
-				var parameterName = vals[0];
-				var defaultValue = vals[1];
-
-				if (parameters.Any(e => e.Name == parameterName + "_" + macroName))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterDublicate, currentOperand));
-				}
-				if (!Helpers.IsLabel(parameterName))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, currentOperand));
-				}
-
-				//if (!string.IsNullOrEmpty(defaultValue))
-				//{
-				//	throw new CustomException(string.Format(ProcessorErrorMessages.IcorrectMacroDefinitionParameter, currentOperand));
-				//}
-
-				if (!string.IsNullOrEmpty(defaultValue) && Helpers.AllKeywords.Contains(defaultValue))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameterDefault, currentOperand));
-				}
-
-				parameters.Add(new MacroParameter
-				{
-					Name = parameterName + "_" + macroName,
-					Type = MacroParameterTypes.Key,
-					DefaultValue = defaultValue
-				});
+				EnsureUniqueParameter(parameters, parameterName, macroName, currentOperand);
+				EnsureValidKeyParameter(parameterName, defaultValue, currentOperand);
+				parameters.Add(CreateKeyParameter(parameterName, macroName, defaultValue));
 			}
 
 			return parameters;
@@ -156,43 +181,32 @@ namespace SystemSoftware.MacroProcessor
 		/// <returns>Список параметров.</returns>
 		public override List<MacroParameter> Parse(List<string> operands, string macroName)
 		{
-			if (!(operands?.Any() ?? false))
+            if (!HasOperands(operands))
 			{
 				return new List<MacroParameter>();
 			}
 
 			var parameters = new List<MacroParameter>();
+			var operandsArray = operands.ToArray();
 
-			var firstKeyParameterIdx = Array.IndexOf(operands.ToArray(), operands.FirstOrDefault(x => x.Contains("=")));
+			var firstKeyParameterIdx = Array.IndexOf(operandsArray, operands.FirstOrDefault(x => x.Contains("=")));
 			if (firstKeyParameterIdx != -1)
 			{
-				if (operands.Any(x => !x.Contains("=") && Array.IndexOf(operands.ToArray(), x) > firstKeyParameterIdx))
+                if (operands.Any(x => !x.Contains("=") && Array.IndexOf(operandsArray, x) > firstKeyParameterIdx))
 				{
 					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameters, macroName));
 				}
 			}
 
-			// Проверить корректность позиционных параметров
+            // Проверить корректность позиционных параметров
 			var lastPositionParameterIdx = firstKeyParameterIdx >= 0 ? firstKeyParameterIdx : operands.Count();
 			for (int i = 0; i < lastPositionParameterIdx; i++)
 			{
-				var currentOperand = operands.ToArray()[i];
+				var currentOperand = operandsArray[i];
 
-
-				if (parameters.Any(e => e.Name == currentOperand + "_" + macroName))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterDublicate, currentOperand));
-				}
-				if (!Helpers.IsLabel(currentOperand))
-				{
-					throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterName, currentOperand));
-				}
-
-				parameters.Add(new MacroParameter
-				{
-					Name = currentOperand + "_" + macroName,
-					Type = MacroParameterTypes.Position
-                });
+				EnsureUniqueParameter(parameters, currentOperand, macroName, currentOperand);
+				EnsureValidPositionParameter(currentOperand, currentOperand);
+				parameters.Add(CreatePositionParameter(currentOperand, macroName));
 			}
 
 			// Проверить корректность ключевых параметров
@@ -200,42 +214,14 @@ namespace SystemSoftware.MacroProcessor
 			{
 				for (int i = firstKeyParameterIdx; i < operands.Count(); i++)
 				{
-					var currentOperand = operands.ToArray()[i];
+					var currentOperand = operandsArray[i];
+                    var parameterParts = ParseKeyParameter(currentOperand);
+                    var parameterName = parameterParts.Key;
+                    var defaultValue = parameterParts.Value;
 
-
-					var vals = currentOperand.Split('=');
-					if (vals.Length != 2)
-					{
-						throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, currentOperand));
-					}
-					var parameterName = vals[0];
-					var defaultValue = vals[1];
-
-					if (parameters.Any(e => e.Name == parameterName + "_" + macroName))
-					{
-						throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterDublicate, currentOperand));
-					}
-					if (!Helpers.IsLabel(parameterName))
-					{
-						throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameter, currentOperand));
-					}
-
-                    //if (!string.IsNullOrEmpty(defaultValue))
-                    //{
-                    //	throw new CustomException(string.Format(ProcessorErrorMessages.IcorrectMacroDefinitionParameter, currentOperand));
-                    //}
-
-                    if (!string.IsNullOrEmpty(defaultValue) && Helpers.AllKeywords.Contains(defaultValue))
-                    {
-                        throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroDefinitionParameterDefault, currentOperand));
-                    }
-
-                    parameters.Add(new MacroParameter
-                    {
-                        Name = parameterName + "_" + macroName,
-                        Type = MacroParameterTypes.Key,
-                        DefaultValue = defaultValue
-                    });
+                    EnsureUniqueParameter(parameters, parameterName, macroName, currentOperand);
+                    EnsureValidKeyParameter(parameterName, defaultValue, currentOperand);
+                    parameters.Add(CreateKeyParameter(parameterName, macroName, defaultValue));
                 }
 			}
 

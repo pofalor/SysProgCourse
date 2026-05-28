@@ -13,9 +13,9 @@
         /// <summary>
         /// Значение переменной.
         /// </summary>
-        public int? Value { get; set; }
+        public string Value { get; set; }
 
-        public Variable(string name, int? value)
+        public Variable(string name, string value)
         {
             Name = name;
             Value = value;

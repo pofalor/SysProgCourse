@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Xml.Linq;
 using SystemSoftware.Common;
@@ -12,7 +13,7 @@ namespace SystemSoftware.MacroProcessor
     /// </summary>
     public class Processor
     {
-        public static string ConditionDirectives = "IF,ELSE,ENDIF,AIF,AGO";
+        public static string ConditionDirectives = "WHILE,ENDW,IF,ELSE,ENDIF";
         /// <summary>
         /// Вложенность макроопределений.
         /// </summary>
@@ -22,6 +23,7 @@ namespace SystemSoftware.MacroProcessor
         /// Название текущего макроопределения.
         /// </summary>
         public string _currentMacroName { get; set; }
+        public string _prevMacroName { get; set; }
 
         /// <summary>
         /// Список строк, подозрительных на макровызов.
@@ -44,10 +46,6 @@ namespace SystemSoftware.MacroProcessor
         public readonly MacroParametersParser MacroParametersParser;
 
         public static string cm;
-
-        public static List<StructMarks> assemblyMarks = new List<StructMarks>();
-
-        private bool inMacro = false;
 
         public Processor(IEnumerable<string> strs)
         {
@@ -133,6 +131,7 @@ namespace SystemSoftware.MacroProcessor
                 Macro currentTe = MacrosStorage.SearchInTMO(sourceEntity.Operation);
                 if (MacrosStorage.IsInTMO(sourceEntity.Operation))
                 {
+                    CheckSourceEntity.CheckMacroSubstitution(sourceEntity, currentTe);
                     CheckBody.CheckMacroRun(sourceEntity, te, currentTe);
                 }
             }
@@ -142,26 +141,29 @@ namespace SystemSoftware.MacroProcessor
 
             bool flag = false;
             int index = 0;
-            foreach (CodeEntity se in this.AssemblerCode)
+            List<CodeEntity> tempAssemblerCode = new List<CodeEntity>(AssemblerCode);
+            foreach (CodeEntity se in tempAssemblerCode)
             {
-
-                if (MacrosStorage.IsInTMO(se.Operation) &&
-                    MacrosStorage.SearchInTMO(se.Operation).ParentMacros != MacrosStorage.Root)
+                Macro tempMacro = MacrosStorage.SearchInTMO(se.Operation);
+                if (MacrosStorage.IsInTMO(se.Operation))
                 {
-                    int temp = index;
+                    int temp = 0;
                     AssemblerCode.RemoveAt(index);
-                    var processedMacroBody = ProcessMacroParams(MacrosStorage.SearchInTMO(se.Operation), se.Operands);
+                    CheckSourceEntity.CheckMacroSubstitution(se, tempMacro);
+                    CheckBody.CheckMacroRun(se, MacrosStorage.Root, tempMacro);
 
-                    var calledProcessor = MacrosStorage.SearchInTMO(se.Operation).CallMacro(processedMacroBody);
+                    var processedMacroBody = ProcessMacroParams(tempMacro, se.Operands);
+
+                    var calledProcessor = tempMacro.CallMacro(processedMacroBody);
                     foreach (CodeEntity entity2 in calledProcessor.AssemblerCode)
                     {
                         if (entity2.Label != null && entity2.Label.Contains('.'))
                             entity2.Label = "";
-                        this.AssemblerCode.Insert(temp, Helpers.Print(entity2));
+                        this.AssemblerCode.Insert(index, Helpers.Print(entity2));
                         temp++;
                     }
                     flag = true;
-                    break;
+                    index += temp - 1;
                 }
                 index++;
             }
@@ -177,7 +179,7 @@ namespace SystemSoftware.MacroProcessor
             List<string> operands = se.Operands;
 
             CheckSourceEntity.CheckLabel(se);
-            CheckPseudoMacro();
+            CheckSourceEntity.CheckForbiddenConditionDirective(se);
             if (label != null && operation == null)
                 throw new CustomException("Метка не может быть описана без директивы ассемблера");
 
@@ -188,11 +190,47 @@ namespace SystemSoftware.MacroProcessor
 
             if (operation == "END")
             {
+                if (_macroCount != 0)
+                    throw new CustomException("Неверное кол-во директив MACRO/MEND");
                 for (int i = 0; i < 10; i++)
                     CheckPseudoMacro();
                 CheckSourceEntity.CheckEnd(se, _macroCount);
                 PseudoMacroTableSingletone.CheckPseudoMacro();
                 AssemblerCode.Add(Helpers.Print(se));
+            }
+            else if (operation == "START")
+            {
+                if (se.Operands.Count() == 1)
+                {
+                    if (int.TryParse(se.Operands[0], out int res6))
+                    {
+                        if (int.Parse(se.Operands[0]) >= 0)
+                        {
+                            AssemblerCode.Add(se);
+                        }
+                        else
+                            throw new CustomException("Неверный операнд при START");
+
+                    }
+                    else
+                        throw new CustomException("Неверный операнд при START");
+                }
+                else if (se.Operands.Count() == 0)
+                    AssemblerCode.Add(se);
+            }
+            else if (se.Operands.Count() == 2 && se.Operands[0] == "START")
+            {
+                    if (int.TryParse(se.Operands[1], out int res6))
+                    {
+                        if (int.Parse(se.Operands[1]) >= 0)
+                        {
+                            AssemblerCode.Add(se);
+                        }
+                        else
+                            throw new CustomException("Неверный операнд при START");
+                    }
+                    else
+                        throw new CustomException("Неверный операнд при START");
             }
             else if (operation == Directives.Variable && _macroCount == 0)
             {
@@ -200,22 +238,25 @@ namespace SystemSoftware.MacroProcessor
                 if (operands.Count == 1)
                     VariablesStorage.Entities.Add(new Variable(operands[0], null));
                 else
-                    VariablesStorage.Entities.Add(new Variable(operands[0], int.Parse(operands[1])));
+                {
+                    if (VariablesStorage.IsInVariablesStorage(se.Operands[1].Trim('$')) && se.Operands[1].StartsWith("$"))
+                    {
+                        se.Operands[1] = Convert.ToString(VariablesStorage.Find(se.Operands[1].Trim('$')).Value);
+                    }
+                    VariablesStorage.Entities.Add(new Variable(operands[0], operands[1]));
+                }
+                    
             }
             else if (operation == "SET" && _macroCount == 0)
             {
                 CheckSourceEntity.CheckSet(se, te);
                 if (VariablesStorage.IsInVariablesStorage(se.Operands[0]))
                 {
-                    if (te.Parameters.Any(e => e.Name == se.Operands[1].Trim() + "_" + te.Name))
+                    if (VariablesStorage.IsInVariablesStorage(se.Operands[1].Trim('$')) && se.Operands[1].StartsWith("$"))
                     {
-                        se.Operands[1] = te.Dict[se.Operands[1].Trim() + "_" + te.Name];
+                        se.Operands[1] = Convert.ToString(VariablesStorage.Find(se.Operands[1].Trim('$')).Value);
                     }
-                    if (VariablesStorage.IsInVariablesStorage(se.Operands[1]))
-                    {
-                        se.Operands[1] = Convert.ToString(VariablesStorage.Find(se.Operands[1]).Value);
-                    }
-                    VariablesStorage.Find(se.Operands[0]).Value = Int32.Parse(se.Operands[1]);
+                    VariablesStorage.Find(se.Operands[0]).Value = se.Operands[1];
                 }
             }
             else if (operation == "INC" && _macroCount == 0)
@@ -223,13 +264,14 @@ namespace SystemSoftware.MacroProcessor
                 CheckSourceEntity.CheckInc(se, te);
                 if (VariablesStorage.IsInVariablesStorage(operands[0]))
                 {
-                    VariablesStorage.Find(operands[0]).Value++;
+                    int t = Int32.Parse(VariablesStorage.Find(operands[0]).Value);
+                    VariablesStorage.Find(operands[0]).Value = t.ToString();
                 }
-                //if (te.Parameters != null && te.Parameters.Any(e => e.Name == operands[0].Trim()))
+                //if (te.Parameters != null && te.Parameters.Any(e => e.Name == operands[0] + "_" + te.Name))
                 //{
-                //    int value1 = int.Parse(te.Dict[operands[0]]);
+                //    int value1 = int.Parse(te.Dict[operands[0] + "_" + te.Name]);
                 //    value1++;
-                //    te.Dict[operands[0]] = value1.ToString();
+                //    te.Dict[operands[0] + "_" + te.Name] = value1.ToString();
                 //}
             }
             else if (operation == "MACRO")
@@ -281,7 +323,7 @@ namespace SystemSoftware.MacroProcessor
                 
                 if (_macroCount > 0)
                 {
-                    MacrosStorage.SearchInTMO(_currentMacroName).Body.Add(se);
+                    MacrosStorage.SearchInTMO(this._currentMacroName).Body.Add(se);
                 }
                 else
                 {
@@ -361,7 +403,9 @@ namespace SystemSoftware.MacroProcessor
                 CodeEntity se = new CodeEntity() { SourceString = currentString };
 
                 //разборка метки
-                if ((currentString.Split(' ')[0].Trim().IndexOf(":") == currentString.Split(' ')[0].Trim().Length - 1) && (!currentString.Contains("BYTE") || currentString.IndexOf(':') < currentString.IndexOf("C'")) && !currentString.Split(' ')[0].Contains('%'))
+                string firstToken = currentString.Split(' ')[0].Trim();
+                int labelSeparatorIndex = firstToken.IndexOf(":");
+                if (labelSeparatorIndex > 0 && (!currentString.Contains("BYTE") || currentString.IndexOf(':') < currentString.IndexOf("C'")) && !firstToken.Contains('%'))
                 {
                     se.Label = currentString.Split(':')[0].Trim();
 
@@ -372,14 +416,6 @@ namespace SystemSoftware.MacroProcessor
                     if (currentString.IndexOf("%") == 0)
                     {
                         se.Label = currentString.Split(' ')[0].Trim();
-                        var g = new StructMarks()
-                        {
-                            Name = se.Label,
-                            Used = false,
-                            Macro = cm
-                        };
-
-                        assemblyMarks.Add(g);
                         currentString = currentString.Remove(0, currentString.Split(' ')[0].Length).Trim();
                     }
                 }
@@ -439,13 +475,6 @@ namespace SystemSoftware.MacroProcessor
             // First key param index in the params list
             int firstKeyParamIndex = -1;
 
-
-            if (passedParams.Count() != macro.Parameters.Count)
-            {
-                throw new CustomException(string.Format(
-                    ProcessorErrorMessages.IncorrectMacroCallParametersCount, macro.Name, passedParams.Count(), macro.Parameters.Count));
-            }
-
             var first = passedParams.FirstOrDefault(x => x.Contains("="));
             if (first != null)
             {
@@ -460,7 +489,6 @@ namespace SystemSoftware.MacroProcessor
                 throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroCallParameters, macro.Name));
             }
 
-
             // формируем локальную область видимости (параметры в виде key-value)
             macro.Dict = new Dictionary<string, string>();
 
@@ -472,7 +500,7 @@ namespace SystemSoftware.MacroProcessor
                 for (int i = 0; i < localFirstParamIndex; i++)
                 {
                     string currentParam = passedParams.ToArray()[i];
-                    var variable = VariablesStorage.Entities.FirstOrDefault(e => e.Name.EqualsIgnoreCase(currentParam));
+                    var variable = currentParam.StartsWith("$") ? VariablesStorage.Entities.FirstOrDefault(e => e.Name.EqualsIgnoreCase(currentParam.Trim('$'))) : null;
                     if (variable == null && Helpers.AllKeywords.Contains(currentParam))
                     {
                         throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterValue, currentParam));
@@ -486,6 +514,11 @@ namespace SystemSoftware.MacroProcessor
                     try
                     {
                         macro.Dict.Add(macro.Parameters[i].Name, curerntParamValue);
+                        if (macro.TypeDict.ContainsKey(macro.Parameters[i].Name))
+                        {
+                            macro.TypeDict.Remove(macro.Parameters[i].Name);
+                        }
+                        macro.TypeDict.Add(macro.Parameters[i].Name, "undef");
                     }
                     catch (Exception)
                     {
@@ -498,57 +531,88 @@ namespace SystemSoftware.MacroProcessor
             Action ParseKeyParams = delegate ()
             {
                 // If there is no key params - exit
-                if (firstKeyParamIndex < 0) return;
-
-                for (int i = firstKeyParamIndex; i < passedParams.Count(); i++)
+                if (firstKeyParamIndex >= 0)
                 {
-                    string currentParameter = passedParams.ToArray()[i];
-                    string[] vals = currentParameter.Split('=');
-                    if (vals.Length != 2)
+                    for (int i = firstKeyParamIndex; i < passedParams.Count(); i++)
                     {
-                        throw new CustomException(string.Format(ProcessorErrorMessages.IcorrectMacroCallKeyParameter, macro.Name, currentParameter));
-                    }
+                        string currentParameter = passedParams.ToArray()[i];
+                        string[] vals = currentParameter.Split('=');
+                        if (vals.Length != 2)
+                        {
+                            throw new CustomException(string.Format(ProcessorErrorMessages.IcorrectMacroCallKeyParameter, macro.Name, currentParameter));
+                        }
 
-                    var macroParameter = vals[0].Contains("_") ? macro.Parameters.FirstOrDefault(e => e.Name == vals[0]) : macro.Parameters.FirstOrDefault(e => e.Name == vals[0] + "_" + macro.Name);
-                    if (macroParameter == null)
-                    {
-                        throw new CustomException(string.Format(ProcessorErrorMessages.ParameterDoesNotExists, vals[0]));
-                    }
-                    if (macroParameter.Type != MacroParameterTypes.Key)
-                    {
-                        throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterType, vals[0]));
-                    }
+                        var macroParameter = vals[0].Contains("_") ? macro.Parameters.FirstOrDefault(e => e.Name == vals[0]) : macro.Parameters.FirstOrDefault(e => e.Name == vals[0] + "_" + macro.Name);
+                        if (macroParameter == null)
+                        {
+                            throw new CustomException(string.Format(ProcessorErrorMessages.ParameterDoesNotExists, vals[0]));
+                        }
+                        if (macroParameter.Type != MacroParameterTypes.Key)
+                        {
+                            throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterType, vals[0]));
+                        }
 
-                    var passedValue = vals[1];
-                    string value = "";
-                    if (string.IsNullOrEmpty(passedValue))
-                    {
-                        // значение не указали
-                        value = macroParameter.DefaultValue ??
-                            throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterValue, currentParameter));
-                    }
-                    else
-                    {
-                        var variable = VariablesStorage.Entities.FirstOrDefault(e => e.Name.EqualsIgnoreCase(vals[1]));
-                        if (variable == null && Helpers.AllKeywords.Contains(vals[1]))
+                        var passedValue = vals[1];
+                        string value = "";
+                        if (string.IsNullOrEmpty(passedValue))
                         {
                             throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterValue, currentParameter));
                         }
-                        if (variable != null && variable.Value == null)
+                        else
                         {
-                            throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterIsEmptyVariable, currentParameter));
+                            var variable = vals[1].StartsWith("$") ? VariablesStorage.Entities.FirstOrDefault(e => e.Name.EqualsIgnoreCase(vals[1].Trim('$'))) : null;
+                            if (variable == null && Helpers.AllKeywords.Contains(vals[1]))
+                            {
+                                throw new CustomException(string.Format(ProcessorErrorMessages.IncorrectMacroParameterValue, currentParameter));
+                            }
+                            if (variable != null && variable.Value == null)
+                            {
+                                throw new CustomException(string.Format(ProcessorErrorMessages.MacroParameterIsEmptyVariable, currentParameter));
+                            }
+                            value = variable?.Value.ToString() ?? vals[1];
                         }
-                        value = variable?.Value.ToString() ?? vals[1];
-                    }
 
-                    if (macro.Dict.Keys.Contains(vals[0]))
-                    {
-                        throw new CustomException(string.Format(ProcessorErrorMessages.DublicateMacroCallParameter, vals[0]));
+                        if (macro.Dict.Keys.Contains(vals[0]))
+                        {
+                            throw new CustomException(string.Format(ProcessorErrorMessages.DublicateMacroCallParameter, vals[0]));
+                        }
+                        if (vals[0].Contains("_"))
+                        {
+                            macro.Dict.Add(vals[0], value);
+                            if (macro.TypeDict.ContainsKey(vals[0]))
+                            {
+                                macro.TypeDict.Remove(vals[0]);
+                            }
+                            macro.TypeDict.Add(vals[0], "undef");
+                        }
+                        else
+                        {
+                            if (macro.TypeDict.ContainsKey(vals[0] + "_" + macro.Name))
+                            {
+                                macro.TypeDict.Remove(vals[0] + "_" + macro.Name);
+                            }
+                            macro.Dict.Add(vals[0] + "_" + macro.Name, value);
+                            macro.TypeDict.Add(vals[0] + "_" + macro.Name, "undef");
+                        }
                     }
-                    if (vals[0].Contains("_"))
-                        macro.Dict.Add(vals[0], value);
-                    else
-                        macro.Dict.Add(vals[0] + "_" + macro.Name, value);
+                }
+                for (int i = 0; i < macro.Parameters.Count(); i++)
+                {
+
+                    if (macro.Parameters[i].Type == MacroParameterTypes.Key)
+                    {
+                        if (macro.ParentMacros != null)
+                        {
+                            int temp;
+                            string defVal = macro.Parameters[i].DefaultValue;
+                            if (int.TryParse(macro.Dict[macro.Parameters[i].Name], out temp) == false && macro.ParentMacros.Dict.Keys.Contains(defVal.Trim('$') + "_" + macro.ParentMacros.Name) && defVal.StartsWith("$"))
+                            {
+                                defVal = macro.ParentMacros.Dict[defVal.Trim('$') + "_" + macro.ParentMacros.Name];
+                                macro.Dict.Remove(macro.Parameters[i].Name);
+                                macro.Dict.Add(macro.Parameters[i].Name, defVal);
+                            }
+                        }
+                    }
                 }
             };
 
@@ -614,45 +678,45 @@ namespace SystemSoftware.MacroProcessor
                     //}
                     continue;
                 }
-                else
-                {
-                    for (int i = 0; i < sourceLine.Operands.Count; i++)
-                    {
-                        var currentOperand = sourceLine.Operands[i];
-                        if (macro.Dict.Keys.Contains(currentOperand + "_" + macro.Name))
-                        {
-                            sourceLine.Operands[i] = macro.Dict[currentOperand + "_" + macro.Name].ToString();
-                        }
+                //else if (!Helpers.IsMacroName(sourceLine.Operation)) 
+                //{
+                //    for (int i = 0; i < sourceLine.Operands.Count; i++)
+                //    {
+                //        var currentOperand = sourceLine.Operands[i];
+                //        if (macro.Dict.Keys.Contains(currentOperand + "_" + macro.Name))
+                //        {
+                //            sourceLine.Operands[i] = macro.Dict[currentOperand + "_" + macro.Name].ToString();
+                //        }
 
-                        if (currentOperand.Contains("="))
-                        {
-                            string[] t = currentOperand.Split(new string[] { "=" }, StringSplitOptions.None);
-                            if (t.Length == 2)
-                            {
-                                if (macro.Parameters.Any(e => e.Name == t[1].Trim() + "_" + macro.Name))
-                                {
-                                    t[1] = macro.Dict[t[1].Trim() + "_" + macro.Name].ToString();
-                                }
-                                sourceLine.Operands[i] = t[0] + "=" + t[1];
-                            }
-                        }
-                    }
-                }
+                //        if (currentOperand.Contains("="))
+                //        {
+                //            string[] t = currentOperand.Split(new string[] { "=" }, StringSplitOptions.None);
+                //            if (t.Length == 2)
+                //            {
+                //                if (macro.Parameters.Any(e => e.Name == t[1].Trim() + "_" + macro.Name))
+                //                {
+                //                    t[1] = macro.Dict[t[1].Trim() + "_" + macro.Name].ToString();
+                //                }
+                //                sourceLine.Operands[i] = t[0] + "=" + t[1];
+                //            }
+                //        }
+                //    }
+                //}
             }
 
-            foreach (var se in processedBody)
-            {
-                if (se.Operation != "IF" && se.Operation != "WHILE" && se.Operation != "INC" && se.Operation != "SET" && se.Operation != "ADD" && se.Operation != "JMP")
-                {
-                    for (int i = 0; i < se.Operands.Count; i++)
-                    {
-                        if (macro.Dict.Keys.Contains(se.Operands[i]))
-                        {
-                            se.Operands[i] = macro.Dict[se.Operands[i]].ToString();
-                        }
-                    }
-                }
-            }
+            //foreach (var se in processedBody)
+            //{
+            //    if (se.Operation != "IF" && se.Operation != "WHILE" && se.Operation != "INC" && se.Operation != "SET" && se.Operation != "ADD" && se.Operation != "JMP")
+            //    {
+            //        for (int i = 0; i < se.Operands.Count; i++)
+            //        {
+            //            if (macro.Dict.Keys.Contains(se.Operands[i].Trim('$') + "_" + macro.Name) && se.Operands[i].StartsWith("$"))
+            //            {
+            //                se.Operands[i] = macro.Dict[se.Operands[i].Trim('$') + "_" + macro.Name].ToString();
+            //            }
+            //        }
+            //    }
+            //}
 
             return processedBody;
         }
@@ -755,6 +819,17 @@ namespace SystemSoftware.MacroProcessor
         }
 
         /// <summary>
+        /// Проверка на запрещенные условные директивы.
+        /// </summary>
+        public static void CheckForbiddenConditionDirective(CodeEntity se)
+        {
+            if (Helpers.IsForbiddenConditionDirective(se.Operation))
+            {
+                throw new CustomException($"Директива {se.Operation} запрещена ({se.SourceString})");
+            }
+        }
+
+        /// <summary>
         /// Проверка строки с операцией Directives.Variable
         /// </summary>
         /// <param name="se">строка с операцией Directives.Variable</param>
@@ -773,11 +848,6 @@ namespace SystemSoftware.MacroProcessor
                 if (!Helpers.IsLabel(se.Operands[0]))
                 {
                     throw new CustomException($"{ProcessorErrorMessages.IncorrectVariableName} ({se.SourceString})");
-                }
-                int temp;
-                if (Int32.TryParse(se.Operands[1], out temp) == false)
-                {
-                    throw new CustomException($"{ProcessorErrorMessages.IncorrectVariableValue} ({se.SourceString})");
                 }
             }
             else if (se.Operands.Count == 1)
@@ -817,11 +887,6 @@ namespace SystemSoftware.MacroProcessor
                 if (!VariablesStorage.IsInVariablesStorage(se.Operands[0]) && !prms.Contains(se.Operands[0] + "_" + te.Name))
                 {
                     throw new CustomException($"{ProcessorErrorMessages.IncorrectVariableName} ({se.SourceString})");
-                }
-                int temp;
-                if (int.TryParse(se.Operands[1], out temp) == false && !prms.Contains(se.Operands[1] + "_" + te.Name))
-                {
-                    throw new CustomException($"{ProcessorErrorMessages.IncorrectVariableValue} ({se.SourceString})");
                 }
                 foreach (Dictionary<List<string>, Macro> dict in VariablesStorage.WhileVar)
                 {

@@ -37,7 +37,18 @@ namespace SystemSoftware.Interface
 		/// </summary>
 		public void NextFirstStep(TextBox tb)
 		{
-			try
+            if (SourceStrings.Count > 0)
+            {
+                if (!SourceStrings.Any(x => x.ToLower().Trim().Equals("end")))
+                {
+                    throw new CustomException("Не найдена директива END, проверьте исходный код");
+                }
+                if (!SourceStrings.Any(x => x.ToLower().Trim().Contains("start")))
+                {
+                    throw new CustomException("Не найдена директива START, проверьте исходный код");
+                }
+            }
+            try
 			{
 				SourceCode.FirstRunStep(SourceCode.SourceCodeLines[SourceCodeIndex++], MacrosStorage.Root);
 			}
@@ -50,7 +61,14 @@ namespace SystemSoftware.Interface
 			}
 			catch (CustomException ex)
 			{
-				throw new CustomException($"{ex.Message}");
+                if (SourceCode.SourceCodeLines[SourceCodeIndex - 1].ToString().ToLower().Contains("end") || SourceCode.SourceCodeLines[0].ToString().ToLower().Contains("start"))
+                {
+                    throw new CustomException($@"{ex.Message}");
+                }
+				else
+				{
+					throw new CustomException($@"{ProcessorErrorMessages.ErrorInLinePrefix} ""{SourceCode.SourceCodeLines[this.SourceCodeIndex - 1].ToString()}: {ex.Message}");
+				}
 			}
 			catch (Exception e)
 			{

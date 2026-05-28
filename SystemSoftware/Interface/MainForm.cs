@@ -159,15 +159,16 @@ namespace SystemSoftware.Interface
         private void OnRefreshAll(object sender, EventArgs e)
         {
             tbSourceCode.ReadOnly = false;
-            VariablesStorage.Refresh();
-            MacrosStorage.Refresh();
-            MacrosStorage.macros = new List<string>();
-            Processor.assemblyMarks = new List<StructMarks>();
+            
+            
             prepareFlag = false;
             tbError.Clear();
             tbAssemblerCode.Clear();
             if (_program != null)
             {
+                VariablesStorage.Refresh();
+                MacrosStorage.Refresh();
+                MacrosStorage.macros = new List<string>();
                 _program.PrintTmo(dgvTmo);
                 _program.PrintVariablesTable(dgvVariables);
                 _program.PrintMacroNameTable(dgvMacroNames);

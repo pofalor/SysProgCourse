@@ -15,9 +15,10 @@ namespace SystemSoftware.Common
         public static readonly string[] AssemblerDirectives = { "BYTE", "RESB", "RESW", "WORD" };
         public static readonly string[] MacroGenerationDirectives = { "START", "END", "MACRO", "MEND" };
         public static readonly string[] ConditionDirectives = { Directives.While, Directives.Endw, Directives.If, Directives.Else, Directives.EndIf };
+        public static readonly string[] ForbiddenConditionDirectives = { Directives.Aif, Directives.Ago };
         public static readonly string[] VariableDirectives = { Directives.Variable, Directives.Set, Directives.Increment };
         public static readonly string[] Keywords = { "ADD", "SAVER1", "SAVER2", "LOADR1", "JMP" };
-        public static readonly string[] AllKeywords = MacroGenerationDirectives.Concat(ConditionDirectives).Concat(VariableDirectives).Concat(Keywords).ToArray();
+        public static readonly string[] AllKeywords = MacroGenerationDirectives.Concat(ConditionDirectives).Concat(ForbiddenConditionDirectives).Concat(VariableDirectives).Concat(Keywords).ToArray();
         public static readonly string RussianLetters = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
         public static readonly string[] ComparisonSigns = { "==", ">=", "<=", "!=", ">", "<" };
         public static readonly string CurrentDirectory = new DirectoryInfo(Environment.CurrentDirectory).FullName;
@@ -50,6 +51,16 @@ namespace SystemSoftware.Common
         public static bool IsConditionDirective(string operation)
         {
             return operation != null && operation.In(ConditionDirectives);
+        }
+
+        /// <summary>
+        /// Проверка на запрещенную условную директиву.
+        /// </summary>
+        /// <param name="operation">Операция для проверки.</param>
+        /// <returns>Запрещена ли операция.</returns>
+        public static bool IsForbiddenConditionDirective(string operation)
+        {
+            return operation != null && ForbiddenConditionDirectives.Any(e => e.Equals(operation, StringComparison.InvariantCultureIgnoreCase));
         }
 
         /// <summary>
@@ -134,6 +145,16 @@ namespace SystemSoftware.Common
             return false;
         }
 
+        public static bool IsMacroName(string operation)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                if ("M" + i.ToString() == operation.Trim().ToUpper() || "MAC" == operation.Trim().ToUpper() || "M" == operation.Trim().ToUpper() || "MAC" + i.ToString() == operation.Trim().ToUpper())
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Проверка на присутствие русских символов.
         /// </summary>
@@ -147,58 +168,19 @@ namespace SystemSoftware.Common
         /// <summary>
         /// Get condition parts from string like "a > b"
         /// </summary>
-        public static void ParseCondition(Macro te, string str, out string first, out string second, out string sign)
+        public static void ParseCondition(Macro te, string str, out string first, out string second, out string sign, out string flag1, out string flag2)
         {
             string[] arr;
             first = "";
             second = "";
             sign = "";
-            int temp;
+            flag1 = "undef"; flag2 = "undef";
             foreach (string sgn in ComparisonSigns)
             {
                 if ((arr = str.Split(new string[] { sgn }, StringSplitOptions.None)).Length > 1)
                 {
-                    if (VariablesStorage.IsInVariablesStorage(arr[0]))
-                    {
-                        if (VariablesStorage.Find(arr[0]).Value == null)
-                        {
-                            throw new CustomException($"{ProcessorErrorMessages.EmptyVariableInComparison} ({arr[0]})");
-                        }
-                        else
-                        {
-                            first = VariablesStorage.Find(arr[0]).Value.ToString();
-                        }
-                    }
-                    else if (te.Dict.TryGetValue(arr[0] + "_" + te.Name, out first)) { }
-                    else if (int.TryParse(arr[0], out temp) == false)
-                    {
-                        throw new CustomException($"{ProcessorErrorMessages.UndefinedComparisonPart} ({arr[0]})");
-                    }
-                    else
-                    {
-                        first = arr[0];
-                    }
-
-                    if (VariablesStorage.IsInVariablesStorage(arr[1]))
-                    {
-                        if (VariablesStorage.Find(arr[1]).Value == null)
-                        {
-                            throw new CustomException($"{ProcessorErrorMessages.EmptyVariableInComparison} ({arr[1]})");
-                        }
-                        else
-                        {
-                            second = VariablesStorage.Find(arr[1]).Value.ToString();
-                        }
-                    }
-                    else if (te.Dict.TryGetValue(arr[1] + "_" + te.Name, out second)) { }
-                    else if (int.TryParse(arr[1], out temp) == false)
-                    {
-                        throw new CustomException($"{ProcessorErrorMessages.UndefinedComparisonPart} ({arr[1]})");
-                    }
-                    else
-                    {
-                        second = arr[1];
-                    }
+                    first = ResolveComparisonOperand(te, arr[0], out flag1);
+                    second = ResolveComparisonOperand(te, arr[1], out flag2);
 
                     sign = sgn;
                     return;
@@ -211,18 +193,20 @@ namespace SystemSoftware.Common
         {
             string first, second;
             string sign;
-            Helpers.ParseCondition(te, str, out first, out second, out sign);
+            string flag1;
+            string flag2;
+            Helpers.ParseCondition(te, str, out first, out second, out sign, out flag1, out flag2);
             string[] arr;
             List<string> list = new List<string>();
             if ((arr = str.Split(new string[] { sign }, StringSplitOptions.None)).Length == 2)
             {
-                if (VariablesStorage.IsInVariablesStorage(arr[0]))
+                if (VariablesStorage.IsInVariablesStorage(arr[0].Trim('$')) && arr[0].StartsWith("$"))
                 {
-                    list.Add(arr[0]);
+                    list.Add(arr[0].Trim('$'));
                 }
-                if (VariablesStorage.IsInVariablesStorage(arr[1]))
+                if (VariablesStorage.IsInVariablesStorage(arr[1].Trim('$')) && arr[1].StartsWith("$"))
                 {
-                    list.Add(arr[1]);
+                    list.Add(arr[1].Trim('$'));
                 }
             }
             Dictionary<List<string>, Macro> dict = new Dictionary<List<string>, Macro>();
@@ -233,30 +217,125 @@ namespace SystemSoftware.Common
 
         /// <summary> Сравнение
         /// </summary>
-        public static bool Compare(string str, Macro te)
+        public static bool Compare(CodeEntity current, Macro te)
         {
+            string str = current.Operands[0];
+            string[] arr;
             string first;
             string second;
             string sign;
-
-            ParseCondition(te, str, out first, out second, out sign);
-            switch (sign)
+            string flag1;
+            string flag2;
+            ParseCondition(te, str, out first, out second, out sign, out flag1, out flag2);
+            arr = str.Split(new string[] { sign }, StringSplitOptions.None);
+            if (int.TryParse(first, out int result) && int.TryParse(second, out int result1) && flag1 != "string" && flag2 != "string")
             {
-                case ">":
-                    return int.Parse(first) > int.Parse(second);
-                case "<":
-                    return int.Parse(first) < int.Parse(second);
-                case ">=":
-                    return int.Parse(first) >= int.Parse(second);
-                case "<=":
-                    return int.Parse(first) <= int.Parse(second);
-                case "==":
-                    return int.Parse(first) == int.Parse(second);
-                case "!=":
-                    return int.Parse(first) != int.Parse(second);
-                default:
-                    return false;
+                if (TryGetMacroParameterKey(te, arr[0], out string firstParameterKey))
+                {
+                    te.TypeDict.Remove(firstParameterKey);
+                    te.TypeDict.Add(firstParameterKey, "int");
+                }
+                if (TryGetMacroParameterKey(te, arr[1], out string secondParameterKey))
+                {
+                    te.TypeDict.Remove(secondParameterKey);
+                    te.TypeDict.Add(secondParameterKey, "int");
+                }
+                switch (sign)
+                {
+                    case ">":
+                        return int.Parse(first) > int.Parse(second);
+                    case "<":
+                        return int.Parse(first) < int.Parse(second);
+                    case ">=":
+                        return int.Parse(first) >= int.Parse(second);
+                    case "<=":
+                        return int.Parse(first) <= int.Parse(second);
+                    case "==":
+                        return int.Parse(first) == int.Parse(second);
+                    case "!=":
+                        return int.Parse(first) != int.Parse(second);
+                    default:
+                        return false;
+                }
             }
+            else if (flag1 != "int" && flag2 != "int")
+            {
+                if (TryGetMacroParameterKey(te, arr[0], out string firstParameterKey))
+                {
+                    te.TypeDict.Remove(firstParameterKey);
+                    te.TypeDict.Add(firstParameterKey, "string");
+                }
+                if (TryGetMacroParameterKey(te, arr[1], out string secondParameterKey))
+                {
+                    te.TypeDict.Remove(secondParameterKey);
+                    te.TypeDict.Add(secondParameterKey, "string");
+                }
+                switch (sign)
+                {
+                    case "==":
+                        return first == second;
+                    case "!=":
+                        return first != second;
+                    default:
+                        return false;
+                }
+            }
+            else
+            {
+                throw new Exception($"Ошибка сравнения операндов IF/AIF. Строка: {current.SourceString}. Макрос: {te.Name}");
+            }
+        }
+
+        private static string ResolveComparisonOperand(Macro macro, string operand, out string flag)
+        {
+            flag = "undef";
+            string normalizedOperand = operand.Trim();
+            string name = normalizedOperand.Trim('$');
+
+            if (VariablesStorage.IsInVariablesStorage(name))
+            {
+                Variable variable = VariablesStorage.Find(name);
+                if (variable.Value == null)
+                {
+                    throw new CustomException($"{ProcessorErrorMessages.EmptyVariableInComparison} ({operand})");
+                }
+
+                return variable.Value.ToString();
+            }
+
+            if (TryGetMacroParameterKey(macro, normalizedOperand, out string parameterKey))
+            {
+                macro.TypeDict.TryGetValue(parameterKey, out flag);
+                flag = flag ?? "undef";
+                return macro.Dict[parameterKey];
+            }
+
+            return normalizedOperand;
+        }
+
+        private static bool TryGetMacroParameterKey(Macro macro, string operand, out string parameterKey)
+        {
+            parameterKey = null;
+            if (macro == null || string.IsNullOrEmpty(operand))
+            {
+                return false;
+            }
+
+            string parameterName = operand.Trim().Trim('$');
+            if (macro.Dict.ContainsKey(parameterName))
+            {
+                parameterKey = parameterName;
+                return true;
+            }
+
+            string scopedParameterName = parameterName + "_" + macro.Name;
+            if (macro.Dict.ContainsKey(scopedParameterName))
+            {
+                parameterKey = scopedParameterName;
+                return true;
+            }
+
+            return false;
         }
 
         #endregion
@@ -291,10 +370,10 @@ namespace SystemSoftware.Common
             CodeEntity newStr = str.Clone() as CodeEntity;
             for (int j = 0; j < newStr.Operands.Count; j++)
             {
-                if (VariablesStorage.IsInVariablesStorage(newStr.Operands[j]))
+                if (VariablesStorage.IsInVariablesStorage(newStr.Operands[j].Trim('$')) && newStr.Operands[j].StartsWith("$"))
                 {
-                    if (VariablesStorage.Find(newStr.Operands[j]).Value.HasValue)
-                        newStr.Operands[j] = VariablesStorage.Find(newStr.Operands[j]).Value.Value.ToString();
+                    if (VariablesStorage.Find(newStr.Operands[j].Trim('$')).Value.Count() >= 1)
+                        newStr.Operands[j] = VariablesStorage.Find(newStr.Operands[j].Trim('$')).Value;
                     else
                         throw new CustomException($"{ProcessorErrorMessages.NullVariable} ({newStr.Operands[j]})");
                 }

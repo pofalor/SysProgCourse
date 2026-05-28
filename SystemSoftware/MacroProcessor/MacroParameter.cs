@@ -19,8 +19,6 @@
 		/// Значение по умолчанию.
 		/// </summary>
 		public string DefaultValue { get; set; }
-		
-		public string MacroName { get; set; }
 
 		public MacroParameter() { }
 
